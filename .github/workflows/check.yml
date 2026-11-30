@@ -21,6 +21,7 @@ jobs:
         with:
           node-version: "24"
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node node_modules/playwright/cli.js install chromium --only-shell
       - run: npm test
       - name: Exercise preflight rejection
         id: missing-credential

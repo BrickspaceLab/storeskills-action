@@ -43,7 +43,7 @@ tool(
 );
 tool(
   "observe",
-  "Inspect a public storefront route. Returns title, accessibility snapshot, recent requests and console messages. Use a path on the configured store and optional viewport width.",
+  "Inspect a public storefront route. Returns title, accessibility snapshot, recent requests and console messages. Use a path on the configured store and optional viewport width. Worker, popup and off-origin requests may be blocked by the observer; treat affected behavior as a limitation.",
   { path: text, width: { type: "integer", minimum: 320, maximum: 2560 } },
 );
 tool(
@@ -103,11 +103,78 @@ export function requestAllowed(url, method, target) {
   );
 }
 
-async function observe(target, args) {
+// Chromium pauses every redirect hop. Its own network path points at a closed
+// proxy so workers, popups and other targets without this handler fail closed.
+async function guardPage(page, context, target, requests) {
+  const session = await context.newCDPSession(page);
+  session.on(
+    "Fetch.requestPaused",
+    async ({ requestId, request, resourceType }) => {
+      let response;
+      try {
+        const url = new URL(request.url);
+        if (
+          !requestAllowed(url, request.method, target) ||
+          (resourceType === "Document" && url.origin !== target.origin)
+        ) {
+          throw new Error("Outside the storefront observation policy.");
+        }
+        response = await context.request.fetch(url.href, {
+          method: request.method,
+          headers: {
+            ...request.headers,
+            "Accept-Encoding": "gzip, deflate, br",
+          },
+          maxRedirects: 0,
+          timeout: 12000,
+        });
+        const status = response.status();
+        if (requests.length < 100)
+          requests.push({ path: url.origin + url.pathname, status });
+        // The HTTP client returns a decoded body. Chromium supplies its length.
+        const responseHeaders = response
+          .headersArray()
+          .filter(
+            ({ name }) =>
+              ![
+                "content-encoding",
+                "content-length",
+                "transfer-encoding",
+              ].includes(name.toLowerCase()),
+          );
+        await session.send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: status,
+          responseHeaders,
+          body: (await response.body()).toString("base64"),
+        });
+      } catch {
+        await session
+          .send("Fetch.failRequest", {
+            requestId,
+            errorReason: "BlockedByClient",
+          })
+          .catch(() => {});
+      } finally {
+        await response?.dispose().catch(() => {});
+      }
+    },
+  );
+  await session.send("Fetch.enable", {
+    patterns: [{ urlPattern: "*", requestStage: "Request" }],
+  });
+}
+
+export async function observe(target, args) {
   const url = new URL(args.path ?? target.href, target);
   if (url.origin !== target.origin || !requestAllowed(url, "GET", target))
     throw new Error("Use an allowed path on the configured storefront.");
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({
+    args: [
+      "--proxy-server=http://127.0.0.1:0",
+      "--proxy-bypass-list=<-loopback>",
+    ],
+  });
   try {
     const context = await browser.newContext({
       serviceWorkers: "block",
@@ -116,69 +183,25 @@ async function observe(target, args) {
     });
     const requests = [];
     await context.routeWebSocket("**/*", (socket) => socket.close());
-    await context.route("**/*", async (route) => {
-      try {
-        const request = route.request();
-        let next = new URL(request.url());
-        for (let hops = 0; hops <= 5; hops++) {
-          if (
-            !requestAllowed(next, request.method(), target) ||
-            (request.isNavigationRequest() && next.origin !== target.origin)
-          )
-            break;
-          const response = await route.fetch({
-            url: next.href,
-            maxRedirects: 0,
-            timeout: 12000,
-          });
-          const status = response.status();
-          const location = response.headers().location;
-          // Validate every redirect before following it. Only return the original URL's
-          // response to Chromium so relative links always resolve against the actual page.
-          if (location && [301, 302, 303, 307, 308].includes(status)) {
-            const destination = new URL(location, next);
-            await response.dispose();
-            if (
-              !requestAllowed(destination, "GET", target) ||
-              (request.isNavigationRequest() &&
-                destination.origin !== target.origin)
-            )
-              break;
-            if (request.isNavigationRequest()) {
-              await route.fulfill({
-                status: 200,
-                contentType: "text/plain",
-                body: `Redirect to ${destination.pathname}${destination.search}. Observe this path separately.`,
-              });
-              return;
-            }
-            next = destination;
-            continue;
-          }
-          if (requests.length < 100)
-            requests.push({ path: next.origin + next.pathname, status });
-          try {
-            await route.fulfill({ response });
-          } finally {
-            await response.dispose();
-          }
-          return;
-        }
-      } catch {
-        /* An unreadable resource supplies no evidence. */
-      }
-      await route.abort().catch(() => {});
-    });
     const page = await context.newPage();
+    await guardPage(page, context, target, requests);
+    const navigation = { waitUntil: "domcontentloaded", timeout: 30000 };
+    // Preview selectors can establish cookies on the configured entry URL.
+    // Bootstrap a fresh anonymous context even if the first call is for a PDP.
+    if (url.href !== target.href) {
+      const entry = await page.goto(target.href, navigation);
+      if (!entry?.ok())
+        throw new Error(
+          "The configured storefront entry could not establish the observation session.",
+        );
+      requests.length = 0;
+    }
     const messages = [];
     page.on("console", (msg) => {
       if (messages.length < 30 && ["error", "warning"].includes(msg.type()))
         messages.push(msg.text().slice(0, 450));
     });
-    await page.goto(url.href, {
-      waitUntil: "domcontentloaded",
-      timeout: 30000,
-    });
+    await page.goto(url.href, navigation);
     if (new URL(page.url()).origin !== target.origin)
       throw new Error("Navigation left the configured storefront.");
     return {

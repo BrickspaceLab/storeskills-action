@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectCatalog, glueClient, mcpEndpoint } from "./catalog.mjs";
+import { auditRequestId, collectCatalog, glueClient, mcpEndpoint } from "./catalog.mjs";
 import { validateReport } from "./report.mjs";
 
 const endpoint = mcpEndpoint(
@@ -15,7 +15,7 @@ const entry = (id) => ({
 const body = (id, version = 1) =>
   `---\nid: ${id}\nversion: ${version}\nstatus: active\ncategory: experience\n---\n# ${id}\n`;
 
-function server(callTool) {
+function server(callTool, toolNames = ["find_checks", "read_page"]) {
   const request = async (url, init) => {
     assert.equal(url, endpoint);
     assert.equal(init.redirect, "error");
@@ -30,7 +30,9 @@ function server(callTool) {
       case "notifications/initialized":
         return new Response(null, { status: 202 });
       case "tools/list":
-        result = { tools: [{ name: "find_checks" }, { name: "read_page" }] };
+        result = typeof toolNames === "function"
+          ? toolNames(params)
+          : { tools: toolNames.map((name) => ({ name })) };
         break;
       case "tools/call":
         result = { structuredContent: callTool(params.name, params.arguments) };
@@ -45,6 +47,31 @@ function server(callTool) {
     vercelBypass: "test-protection",
   });
 }
+
+test("uses one metered audit on current releases, including retries", async () => {
+  const args = ["owner/theme", "123", "audit", "https://store.example"];
+  const requestId = auditRequestId(...args);
+  assert.equal(auditRequestId(...args), requestId);
+  assert.notEqual(auditRequestId(args[0], "456", ...args.slice(2)), requestId);
+  const tools = ["skill_run", "find_checks", "read_page"];
+  const client = server((name, params) => {
+    assert.equal(name, "skill_run");
+    assert.equal(params.run, "comprehensive-shopify-audit");
+    assert.equal(params.requestId, requestId);
+    return params.pages
+      ? { pages: [{ slug: "a", markdown: body("a") }] }
+      : { total: 1, pages: [entry("a")] };
+  }, ({ cursor }) => cursor === "more"
+    ? { tools: [{ name: "skill_run" }] }
+    : { tools: [{ name: "find_checks" }, { name: "read_page" }], nextCursor: "more" });
+  const catalog = await collectCatalog(client, () => {}, requestId);
+  assert.deepEqual(catalog.map(({ id }) => id), ["a"]);
+  const denied = server((name) => {
+    assert.equal(name, "skill_run");
+    throw Error("Audit allowance exhausted");
+  }, tools);
+  await assert.rejects(collectCatalog(denied, () => {}, requestId), /allowance exhausted/);
+});
 
 test("fetches every active Check across catalog pages and retries deferred bodies", async () => {
   const calls = [];
