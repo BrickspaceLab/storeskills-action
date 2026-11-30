@@ -21,6 +21,7 @@ jobs:
         with:
           node-version: "24"
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node node_modules/playwright/cli.js install chromium --only-shell
       - run: npm test
       - name: Exercise preflight rejection
         id: missing-credential
@@ -28,7 +29,7 @@ jobs:
         uses: ./
         with:
           storefront-url: https://example.com/
-          openai-api-key: fixture-unused
+          claude-code-oauth-token: fixture-unused
         env:
           GLUE_MCP_URL: https://example.com/api/glue/projects/fixture/mcp
       - name: Check that the action refused to run

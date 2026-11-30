@@ -58,7 +58,7 @@ export function glueClient(
     });
     if (response.status === 401 || response.status === 403) {
       throw new Error(
-        "Glue denied MCP access. Verify the repository customer token and its Store Skills Pro access.",
+        "Glue denied MCP access. Verify the repository customer token and its Store Skills audit access.",
       );
     }
     if (!response.ok)
@@ -80,22 +80,27 @@ export function glueClient(
       if (result.protocolVersion !== protocol)
         throw new Error("Glue negotiated an unsupported MCP version.");
       await rpc("notifications/initialized", {});
-      const { tools } = await rpc("tools/list", {});
-      if (
-        !["find_checks", "read_page"].every((name) =>
-          tools?.some((tool) => tool.name === name),
-        )
-      ) {
-        throw new Error(
-          "Store Skills MCP must expose find_checks and read_page. Check Pro access and the published release.",
-        );
-      }
+      const tools = [];
+      const seenCursors = new Set();
+      let cursor;
+      do {
+        const page = await rpc("tools/list", cursor ? { cursor } : {});
+        if (!Array.isArray(page.tools)) throw new Error("Invalid MCP tool list.");
+        tools.push(...page.tools);
+        cursor = page.nextCursor;
+        if (cursor != null) {
+          if (typeof cursor !== "string" || !cursor || seenCursors.has(cursor))
+            throw new Error("Invalid MCP tool list cursor.");
+          seenCursors.add(cursor);
+        }
+      } while (cursor);
+      return tools;
     },
     async call(name, args) {
       const result = await rpc("tools/call", { name, arguments: args });
       if (result.isError || !result.structuredContent) {
         throw new Error(
-          `Glue MCP ${name} failed. Check the published release and the customer's Pro access.`,
+          `Glue MCP ${name} failed. Check the published release and the customer's audit allowance.`,
         );
       }
       return result.structuredContent;
@@ -103,21 +108,49 @@ export function glueClient(
   };
 }
 
-export async function collectCatalog(client, saveCheck) {
-  await client.connect();
+// UUIDv5 in the URL namespace. GitHub keeps the run ID across job retries.
+export function auditRequestId(repository, runId, job, storefront) {
+  if (![repository, runId, job, storefront].every(Boolean))
+    throw new Error("Missing workflow identity for the metered audit.");
+  const digest = createHash("sha1")
+    .update(Buffer.from("6ba7b8119dad11d180b400c04fd430c8", "hex"))
+    .update(JSON.stringify(["storeskills", repository, runId, job, storefront]))
+    .digest();
+  digest[6] = (digest[6] & 0x0f) | 0x50;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  const hex = digest.subarray(0, 16).toString("hex");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16),
+    hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+export async function collectCatalog(client, saveCheck, requestId) {
+  const tools = await client.connect();
+  const names = new Set(tools?.map((tool) => tool.name));
+  const metered = names.has("skill_run");
+  if (metered && !requestId)
+    throw new Error("A workflow request ID is required for a metered audit.");
+  if (!metered && !(names.has("find_checks") && names.has("read_page")))
+    throw new Error("The selected Store Skills release does not advertise an audit catalog.");
+
+  // Only older deployments advertise the lookup and document tools without skill_run.
+  // Never switch protocols after an allowance or authorization error.
+  const readCatalog = (legacyTool, args) =>
+    metered
+      ? client.call("skill_run", { run: "comprehensive-shopify-audit", requestId, ...args })
+      : client.call(legacyTool, args);
   const selected = new Map();
   const addresses = new Set();
   const cursors = new Set();
   let cursor;
   let total;
   do {
-    const result = await client.call("find_checks", {
+    const result = await readCatalog("find_checks", {
       status: "active",
       ...(cursor ? { cursor } : {}),
     });
     if (result.total === 0)
       throw new Error(
-        "Store Skills MCP returned no active Checks. Verify Pro access.",
+        "Store Skills MCP returned no active Checks. Verify Store Skills access.",
       );
     total ??= result.total;
     if (
@@ -169,7 +202,7 @@ export async function collectCatalog(client, saveCheck) {
   const checks = [...selected.keys()].sort().map((id) => selected.get(id));
   for (let offset = 0; offset < checks.length; ) {
     const batch = checks.slice(offset, offset + 20);
-    const { pages } = await client.call("read_page", {
+    const { pages } = await readCatalog("read_page", {
       pages: batch.map(({ page }) => page),
     });
     if (!Array.isArray(pages) || pages.length !== batch.length)

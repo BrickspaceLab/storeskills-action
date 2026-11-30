@@ -1,14 +1,20 @@
-name: Comprehensive Shopify Audit
+name: Shopify Audit
 description: Run the paid Store Skills audit against a reachable Shopify storefront.
 inputs:
+  model-provider:
+    description: Model runner (claude or codex). Defaults to Claude except for legacy OpenAI-key-only workflows.
+    required: false
+  claude-code-oauth-token:
+    description: Repository owner's Claude Code subscription token from claude setup-token.
+    required: false
   openai-api-key:
     description: OpenAI project API key for the Codex runner.
-    required: true
+    required: false
   storefront-url:
     description: Public HTTPS storefront or deployed preview URL.
     required: true
   model:
-    description: Optional Codex model ID.
+    description: Optional model ID for the selected provider.
     required: false
   responses-api-endpoint:
     description: Optional trusted Responses API endpoint for the supplied model credential.
@@ -31,6 +37,8 @@ runs:
       working-directory: ${{ github.action_path }}
       env:
         STOREFRONT_URL: ${{ inputs.storefront-url }}
+        MODEL_PROVIDER: ${{ inputs.model-provider }}
+        HAS_CLAUDE_TOKEN: ${{ inputs.claude-code-oauth-token != '' }}
         HAS_OPENAI_KEY: ${{ inputs.openai-api-key != '' }}
         GLUE_MCP_VERCEL_BYPASS: ${{ inputs.vercel-protection-bypass }}
       run: node audit.mjs prepare
@@ -40,7 +48,32 @@ runs:
       env:
         GLUE_CUSTOMER_TOKEN: ""
       run: node node_modules/playwright/cli.js install chromium
-    - name: Run Comprehensive Shopify Audit
+    - name: Audit with Claude Code
+      if: steps.prepare.outputs.provider == 'claude'
+      uses: anthropics/claude-code-action/base-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1, Claude Code 2.1.332
+      env:
+        NODE_VERSION: "24"
+        GLUE_CUSTOMER_TOKEN: ""
+        GLUE_INSTALL_TOKEN: ""
+        GLUE_MCP_URL: ""
+        ANTHROPIC_BASE_URL: https://api.anthropic.com
+        ANTHROPIC_AUTH_TOKEN: ""
+        ANTHROPIC_CUSTOM_HEADERS: ""
+        ANTHROPIC_MODEL: ${{ inputs.model }}
+        CLAUDE_WORKING_DIR: ${{ steps.prepare.outputs.root }}/work
+        CLAUDE_CONFIG_DIR: ${{ steps.prepare.outputs.root }}/claude
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"
+      with:
+        claude_code_oauth_token: ${{ inputs.claude-code-oauth-token }}
+        prompt_file: ${{ steps.prepare.outputs.root }}/claude-prompt.md
+        claude_args: >-
+          --restricted --tools= --permission-mode dontAsk --strict-mcp-config
+          --disable-slash-commands --setting-sources user
+          --mcp-config "${{ steps.prepare.outputs.root }}/observer.json"
+          --allowedTools "mcp__audit__list_files,mcp__audit__read_file,mcp__audit__observe,mcp__audit__save_batch,mcp__audit__finish"
+    - name: Audit with Codex
+      if: steps.prepare.outputs.provider == 'codex'
       uses: openai/codex-action@13e9c17417b29e9a276f73ec6ed7fb574137d3c3
       env:
         GLUE_CUSTOMER_TOKEN: ""
@@ -63,7 +96,7 @@ runs:
         GLUE_CUSTOMER_TOKEN: ""
         AUDIT_ROOT: ${{ steps.prepare.outputs.root }}
       run: node audit.mjs validate
-    - name: Upload Comprehensive Shopify Audit
+    - name: Upload Shopify Audit report
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       env:
         GLUE_CUSTOMER_TOKEN: ""
