@@ -187,6 +187,7 @@ test("limits storefront traffic to the target and Shopify asset origins", () => 
     ["/checkouts/test", "GET", false],
     ["/en-ca/cart/12345%3A1,6789:2", "GET", false],
     ["/fr/buy/12345:1", "GET", false],
+    ["/fr/buy/%7EZ2lkOi8vc2hvcGlmeS9Qcm9kdWN0VmFyaWFudC8x%3A1", "GET", false],
     ["/cart", "GET", true],
     ["https://cdn.shopify.com/image.png", "GET", true],
     ["https://other.example/", "GET", false],

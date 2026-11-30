@@ -3,7 +3,7 @@ export function isObservation(method, pathname) {
   try {
     const path = decodeURIComponent(pathname);
     const cartMutation = /\/cart\/(?:add|update|change|clear)(?:[/.]|$)/i;
-    const purchaseLink = /\/(?:cart|buy)\/\d+:/i;
+    const purchaseLink = /\/buy\/|\/cart\/\d+:/i;
     const checkout = /\/checkouts?(?:[/.]|$)/i;
     return (
       !cartMutation.test(path) &&
