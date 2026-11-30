@@ -28,7 +28,7 @@ jobs:
         uses: ./
         with:
           storefront-url: https://example.com/
-          openai-api-key: fixture-unused
+          claude-code-oauth-token: fixture-unused
         env:
           GLUE_MCP_URL: https://example.com/api/glue/projects/fixture/mcp
       - name: Check that the action refused to run

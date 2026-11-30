@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collectCatalog, glueClient, mcpEndpoint } from "./catalog.mjs";
 import { validateReport } from "./report.mjs";
+import { prepareClaude, selectProvider } from "./claude-runner.mjs";
 
 const skill = ".agents/skills/comprehensive-shopify-audit";
 const schemaPath = `${skill}/references/core/glue-result.schema.json`;
@@ -48,8 +49,7 @@ async function prepare(env) {
     );
   }
   const target = storefrontUrl(env.STOREFRONT_URL);
-  if (!env.HAS_OPENAI_KEY || env.HAS_OPENAI_KEY === "false")
-    throw new Error("Set the OPENAI_API_KEY repository secret.");
+  const provider = selectProvider(env);
   if (!env.GLUE_MCP_URL || !env.GLUE_CUSTOMER_TOKEN)
     throw new Error(
       "Use glue init-ci and set the GLUE_CUSTOMER_TOKEN repository secret.",
@@ -148,7 +148,8 @@ Use the storefront MCP browser for anonymous, observational evidence. Inspect on
 Save only the complete canonical report as report.json in your working directory. The schema is ${JSON.stringify(join(root, "schema.json"))}. Keep data, findings, changes, and strengths empty. Use Check IDs in coverageOutcomes and the declared lowercase category IDs for Issues. Use exact routes, states, observations and limitations, with reciprocal Issue and Limitation references. Do not launch a viewer. Finish with a one-line status and no catalog or report content.
 `,
   );
-  await appendFile(env.GITHUB_OUTPUT, `root=${root}\n`);
+  if (provider === "claude") await prepareClaude(root, target, env.GITHUB_WORKSPACE);
+  await appendFile(env.GITHUB_OUTPUT, `root=${root}\nprovider=${provider}\n`);
   await appendFile(
     env.GITHUB_STEP_SUMMARY,
     `### Store Skills MCP\n\nRead ${checks.length} active Check bodies using \`find_checks\` and \`read_page\`.\n\n`,

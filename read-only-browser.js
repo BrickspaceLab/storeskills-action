@@ -1,13 +1,25 @@
+export function isObservation(method, pathname) {
+  if (!["GET", "HEAD", "OPTIONS"].includes(method)) return false;
+  try {
+    const path = decodeURIComponent(pathname);
+    const cartMutation = /\/cart\/(?:add|update|change|clear)(?:[/.]|$)/i;
+    const purchaseLink = /\/(?:cart|buy)\/\d+:/i;
+    const checkout = /\/checkouts?(?:[/.]|$)/i;
+    return (
+      !cartMutation.test(path) &&
+      !purchaseLink.test(path) &&
+      !checkout.test(path)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export default async ({ page }) => {
   await page.route("**/*", async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
-    if (
-      !["GET", "HEAD", "OPTIONS"].includes(request.method()) ||
-      /\/(?:cart\/(?:add|update|change|clear)|checkout(?:s)?)(?:[/.]|$)/i.test(
-        pathname,
-      )
-    ) {
+    if (!isObservation(request.method(), pathname)) {
       await route.abort();
       return;
     }
