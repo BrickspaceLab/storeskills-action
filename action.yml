@@ -1,4 +1,4 @@
-name: Comprehensive Shopify Audit
+name: Shopify Audit
 description: Run the paid Store Skills audit against a reachable Shopify storefront.
 inputs:
   model-provider:
@@ -96,7 +96,7 @@ runs:
         GLUE_CUSTOMER_TOKEN: ""
         AUDIT_ROOT: ${{ steps.prepare.outputs.root }}
       run: node audit.mjs validate
-    - name: Upload Comprehensive Shopify Audit
+    - name: Upload Shopify Audit report
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       env:
         GLUE_CUSTOMER_TOKEN: ""

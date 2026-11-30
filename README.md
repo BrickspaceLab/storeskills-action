@@ -1,6 +1,6 @@
-# Comprehensive Shopify Audit for GitHub Actions
+# Shopify Audit
 
-Audit a Shopify storefront from a private GitHub repository. Store Skills loads the active Comprehensive Check catalog from Glue. Claude Code reviews storefront and theme evidence on your runner. The job summary counts passing, failing, blocked and inapplicable Checks. Download `report.json` and `provenance.json` from the **comprehensive-shopify-audit** artifact. An incomplete or invalid report fails the run. A valid report can contain actionable Issues.
+Run Shopify Audit in your private GitHub repository using your Claude Code subscription. The Action retrieves the checks available to your Store Skills account from Glue and reviews storefront and theme evidence on your runner. The job summary counts passing, failing, blocked and inapplicable checks. Download `report.json` and `provenance.json` from the **comprehensive-shopify-audit** artifact. An incomplete or invalid report fails the run. A valid report can contain actionable Issues.
 
 ## Set up a Claude subscription audit
 
